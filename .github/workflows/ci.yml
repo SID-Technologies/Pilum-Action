@@ -1,0 +1,62 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Nothing here reaches a cloud: check and dry-run only read files.
+      - name: check
+        uses: ./
+        with:
+          command: check
+          working-directory: test
+          telemetry: false
+
+      - name: every input, with an old pinned version
+        uses: ./
+        with:
+          version: 0.15.0
+          command: dry-run
+          services: my-site
+          tag: feature-x
+          flags: --debug --only-tags "deploy"
+          working-directory: test
+          telemetry: false
+
+      - name: inputs that look like shell code
+        uses: ./
+        with:
+          command: dry-run
+          services: my-site
+          tag: x$(touch /tmp/pwned-tag);touch /tmp/pwned-semicolon
+          flags: --only-tags "$(touch /tmp/pwned-flags)deploy"
+          working-directory: test
+          telemetry: false
+        continue-on-error: true
+      - name: none of it ran
+        run: if ls /tmp/pwned-*; then exit 1; fi
+
+      - name: a failing command
+        id: fails
+        uses: ./
+        with:
+          command: check
+          services: no-such-service
+          working-directory: test
+          telemetry: false
+        continue-on-error: true
+      - name: fails the step
+        run: test "$OUTCOME" = failure
+        env:
+          OUTCOME: ${{ steps.fails.outcome }}

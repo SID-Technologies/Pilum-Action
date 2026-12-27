@@ -1,10 +1,25 @@
 # Pilum Deploy Action
 
-Build and deploy services with [Pilum](https://github.com/SID-Technologies/Pilum) — the cloud-agnostic deployment CLI.
+Build and deploy your services from one config file each, with [Pilum](https://github.com/SID-Technologies/Pilum), an open-source deployment CLI. It ships to Cloud Run, AWS Lambda and ECS, Azure Container Apps, Cloudflare Pages, npm and Homebrew.
+
+It suits repositories with several services: Pilum builds them in parallel, deploys them in dependency order, and a failure stops only that service and the ones that depend on it. It deploys onto infrastructure you already have, and doesn't create any.
+
+New to Pilum? Start with the [quick start](https://pilum.dev/docs/getting-started/quick-start/). A service needs a `pilum.yaml`:
+
+```yaml
+name: my-api
+provider: gcp
+type: gcp-cloud-run
+project: my-gcp-project
+region: us-central1
+registry_name: my-repo
+build:
+  language: go
+```
 
 ## Usage
 
-### Deploy on release
+### Deploy on release (Google Cloud)
 
 ```yaml
 name: Deploy
@@ -12,18 +27,37 @@ on:
   release:
     types: [published]
 
+permissions:
+  contents: read
+  id-token: write # lets Google verify this workflow, so there's no key to store
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - run: gcloud auth configure-docker us-central1-docker.pkg.dev --quiet
 
       - uses: SID-Technologies/pilum-action@v1
         with:
           tag: ${{ github.event.release.tag_name }}
-        env:
-          # Add credentials for your provider
-          GOOGLE_APPLICATION_CREDENTIALS: ${{ secrets.GCP_SA_KEY }}
+```
+
+### Deploy on release (AWS)
+
+Swap the Google steps for:
+
+```yaml
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE }}
+          aws-region: us-east-1
 ```
 
 ### Deploy specific services
@@ -55,7 +89,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: SID-Technologies/pilum-action@v1
         with:
           command: check
@@ -96,7 +130,7 @@ jobs:
 ```yaml
 - uses: SID-Technologies/pilum-action@v1
   with:
-    version: v0.3.1
+    version: v0.15.5
     command: deploy
     tag: v1.0.0
 ```
@@ -116,32 +150,30 @@ jobs:
 | Input | Required | Default | Description |
 |-------|----------|---------|-------------|
 | `version` | No | `latest` | Pilum version to install |
-| `command` | No | `deploy` | Pilum command (`deploy`, `build`, `publish`, `push`, `check`, `dry-run`, `list`) |
+| `command` | No | `deploy` | Pilum command (`deploy`, `build`, `publish`, `push`, `check`, `dry-run`, `rollback`, `status`, `list`) |
 | `tag` | No | | Version tag passed to `--tag` |
 | `services` | No | | Space-separated list of services to target |
 | `working-directory` | No | `.` | Directory to run Pilum from |
-| `flags` | No | | Additional CLI flags |
+| `flags` | No | | Additional CLI flags, split on spaces. Quote a value that contains spaces |
 | `telemetry` | No | `true` | Share anonymous build telemetry. Set to `false` to turn it off |
 
-## Environment Variables
+## Credentials
 
-Pass cloud provider credentials and tokens as environment variables:
+Pilum uses the cloud's own CLI, so log in the way you normally would before this step: [google-github-actions/auth](https://github.com/google-github-actions/auth), [aws-actions/configure-aws-credentials](https://github.com/aws-actions/configure-aws-credentials) or [azure/login](https://github.com/Azure/login).
+
+Providers that take a token read it from the environment:
 
 ```yaml
 env:
-  # GCP
-  GOOGLE_APPLICATION_CREDENTIALS: ${{ secrets.GCP_SA_KEY }}
-
-  # AWS
-  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-
-  # npm / GitHub Packages
-  NODE_AUTH_TOKEN: ${{ secrets.NODE_AUTH_TOKEN }}
-
-  # Homebrew
-  GH_TOKEN: ${{ secrets.GH_TOKEN }}
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }} # Cloudflare Pages
+  NODE_AUTH_TOKEN: ${{ secrets.NODE_AUTH_TOKEN }}           # npm and GitHub Packages
+  GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}               # Homebrew
 ```
+
+## Security
+
+- Inputs are passed to Pilum as arguments and never run as shell code.
+- The download is checked against the checksums published with the Pilum release.
 
 ## Telemetry
 
@@ -167,7 +199,9 @@ The action automatically detects the runner's OS and architecture:
 | `ubuntu-latest` | linux | amd64 |
 | `ubuntu-24.04-arm` | linux | arm64 |
 | `macos-latest` | darwin | arm64 |
-| `macos-13` | darwin | amd64 |
+| `macos-15-intel` | darwin | amd64 |
+
+Windows runners aren't supported.
 
 ## License
 
