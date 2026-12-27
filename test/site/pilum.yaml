@@ -1,0 +1,5 @@
+name: my-site
+provider: cloudflare
+type: cloudflare-pages
+cloudflare:
+  account_id: not-a-real-account
